@@ -101,20 +101,27 @@ async function saveRecord(item) {
   }
 }
 
+// never wait forever on a step (a hung call makes Outlook show "couldn't access")
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("Timed out.")), ms))]);
+
 async function saveToAppBridge(event) {
-  const item = Office.context.mailbox.item;
+  let item = null;
   try {
-    await notify(item, "Saving to AppBridge AI...", "ok");
-    await saveRecord(item);
-    await notify(item, "Saved to AppBridge AI", "ok");
+    item = Office.context.mailbox.item;
+    notify(item, "Saving to AppBridge AI...", "ok"); // fire and forget
+    await withTimeout(saveRecord(item), 30000);
+    await withTimeout(notify(item, "Saved to AppBridge AI", "ok"), 3000).catch(() => {});
   } catch (e) {
-    await notify(item, e.message || "Could not save the record.", "err");
+    console.error("saveToAppBridge failed:", e);
+    try { await withTimeout(notify(item, (e && e.message) || "Could not save the record.", "err"), 3000); } catch (_) {}
+  } finally {
+    event.completed();
   }
-  event.completed();
 }
 
-Office.onReady(() => {});
+// register the command as soon as the page loads
 Office.actions.associate("saveToAppBridge", saveToAppBridge);
+Office.onReady(() => {});
 </script>
 </body>
 </html>
