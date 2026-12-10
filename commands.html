@@ -44,7 +44,7 @@ function notify(item, message, type) {
     try {
       item.notificationMessages.replaceAsync("qafSave", {
         type: type === "ok" ? "informationalMessage" : "errorMessage",
-        message: message.slice(0, 150),
+        message: message.slice(0, 150), // Outlook allows up to 150 characters
         icon: "Icon.16x16",
         persistent: false,
       }, () => resolve());
@@ -112,7 +112,7 @@ async function saveToAppBridge(event) {
     item = Office.context.mailbox.item;
     notify(item, "Saving to AppBridge AI...", "ok"); // fire and forget
     const id = await withTimeout(saveRecord(item), 30000);
-    await withTimeout(notify(item, "Saved to AppBridge AI (id " + id.slice(0, 8) + ")", "ok"), 3000).catch(() => {});
+    await withTimeout(notify(item, "Saved to AppBridge AI. RecordID: " + id, "ok"), 3000).catch(() => {});
   } catch (e) {
     console.error("saveToAppBridge failed:", e);
     try { await withTimeout(notify(item, (e && e.message) || "Could not save the record.", "err"), 3000); } catch (_) {}
