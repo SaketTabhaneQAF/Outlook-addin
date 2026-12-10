@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AppBridge AI Email Ticket</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+</head>
+<body>
+<script>
+// Clicking the blue Q ribbon button runs saveToAppBridge(): it reads the open email
+// and calls SaveRecord straight away (no form). Hosted on appai.quickappflow.com, so
+// the browser sends that Origin by itself.
+const API_BASE = "https://ndem.quickappflow.com/api";
+const AUTH = {
+  employeeguid: "d9473f7d-ea50-43cc-abf2-46ccc50cd708",
+  hrzemail: "spectragent@gmail.com",
+  hrzempid: "1209",
+  lngs: "Asia/Kolkata",
+};
+const OBJECT_ID = "c096e34a-9cba-418b-91b3-b4811adaf930";
+
+const p2 = (n) => String(n).padStart(2, "0");
+const localIso = (d) => d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()) + "T" +
+  p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds());
+const fv = (name, value) => ({ FieldInternalName: name, fieldValue: value });
+
+function sanitize(html) {
+  const doc = new DOMParser().parseFromString(html || "", "text/html");
+  doc.querySelectorAll("script,style,link,meta,iframe,object,embed,form,base,noscript").forEach((n) => n.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    for (const a of Array.from(el.attributes)) {
+      const n = a.name.toLowerCase(), v = a.value.trim().toLowerCase();
+      if (n.startsWith("on") || ((n === "href" || n === "src") && /^javascript:/.test(v))) el.removeAttribute(a.name);
+    }
+  });
+  return doc.body.innerHTML.trim();
+}
+
+const getBody = (item) => new Promise((resolve) =>
+  item.body.getAsync(Office.CoercionType.Html, (r) => resolve(r.status === Office.AsyncResultStatus.Succeeded ? r.value : "")));
+
+function notify(item, message, type) {
+  return new Promise((resolve) => {
+    try {
+      item.notificationMessages.replaceAsync("qafSave", {
+        type: type === "ok" ? "informationalMessage" : "errorMessage",
+        message: message.slice(0, 150),
+        icon: "Icon.16x16",
+        persistent: false,
+      }, () => resolve());
+    } catch (_) { resolve(); }
+  });
+}
+
+async function saveRecord(item) {
+  const from = (item.from && item.from.emailAddress) || (item.sender && item.sender.emailAddress) || "";
+  const subject = item.subject || "";
+  if (!from) throw new Error("Sender not found.");
+  const html = sanitize(await getBody(item));
+  const payload = {
+    recordFieldValues: [
+      fv("LOGID", ""),
+      fv("From", from),
+      fv("ReceivedOn", localIso(new Date())), // time of clicking Q, like the extension
+      fv("Subject", subject),
+      fv("MessageBody", html),
+      fv("Reply", /\bre\s*:/i.test(subject)),
+    ],
+    recordFieldValuesChild: [],
+    objectID: OBJECT_ID,
+    recordID: crypto.randomUUID(),
+    DrMode: false,
+    createdByID: 10,
+    lastModifiedBy: 10,
+  };
+  let res;
+  try {
+    res = await fetch(API_BASE + "/SaveRecord", {
+      method: "POST",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        employeeguid: AUTH.employeeguid,
+        hrzemail: AUTH.hrzemail,
+        hrzempid: AUTH.hrzempid,
+        lngs: AUTH.lngs,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (_) {
+    throw new Error("Network/CORS error calling SaveRecord.");
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(res.status === 401 || res.status === 403
+      ? "Not authorised (" + res.status + ")."
+      : "SaveRecord failed (" + res.status + "). " + text.slice(0, 80));
+  }
+  if (/error|exception|fail/i.test(text) && !/^\s*(true|\{\s*\})\s*$/i.test(text)) {
+    throw new Error("SaveRecord replied: " + text.slice(0, 80));
+  }
+}
+
+async function saveToAppBridge(event) {
+  const item = Office.context.mailbox.item;
+  try {
+    await notify(item, "Saving to AppBridge AI...", "ok");
+    await saveRecord(item);
+    await notify(item, "Saved to AppBridge AI", "ok");
+  } catch (e) {
+    await notify(item, e.message || "Could not save the record.", "err");
+  }
+  event.completed();
+}
+
+Office.onReady(() => {});
+Office.actions.associate("saveToAppBridge", saveToAppBridge);
+</script>
+</body>
+</html>
